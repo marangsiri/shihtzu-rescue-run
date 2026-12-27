@@ -100,6 +100,7 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
 .hug{width:100%;border-radius:22px;border:4px solid #ffd666;display:block;margin:0 auto 14px;max-height:52vh;object-fit:cover}
 .link{background:none;border:0;box-shadow:none;font-size:13px;text-decoration:underline;color:#fff;padding:4px}
 .moves small{color:#6b5a3a}
+.moves b img{height:44px;vertical-align:middle}
 #winner{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;color:#fff;background:radial-gradient(circle,rgba(122,74,0,.55) 0,rgba(16,8,2,.92) 75%),var(--win,#1a0f02) center/cover;overflow:hidden;cursor:pointer}
 #winner.on{display:flex}
 #winner .rays{position:absolute;width:220vmax;height:220vmax;left:50%;top:50%;margin:-110vmax;background:repeating-conic-gradient(rgba(255,214,102,.22) 0 8deg,transparent 8deg 20deg);animation:spin 24s linear infinite}
@@ -1025,6 +1026,19 @@ function pic(name, cx, bottom, h, rot = 0) {
   const w = h * im.naturalWidth / im.naturalHeight;
   g.save(); g.translate(cx, bottom); g.rotate(rot); g.drawImage(im, -w / 2, -h, w, h); g.restore();
 }
+// แขนหรือขาที่ลอยกลางจอ: ไล่จางช่วงปลายล่าง จะได้ไม่เห็นรอยตัดห้วน
+const FADED = {};
+function limb(name, cx, bottom, h) {
+  const im = IMG[name]; if (!im?.naturalWidth) return;
+  let c = FADED[name];
+  if (!c) {
+    c = FADED[name] = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const q = c.getContext('2d'), f = q.createLinearGradient(0, c.height * .6, 0, c.height);
+    q.drawImage(im, 0, 0); f.addColorStop(0, '#000'); f.addColorStop(1, 'rgba(0,0,0,0)');
+    q.globalCompositeOperation = 'destination-in'; q.fillStyle = f; q.fillRect(0, 0, c.width, c.height);
+  }
+  const w = h * c.width / c.height; g.drawImage(c, cx - w / 2, bottom - h, w, h);
+}
 // ลูกศรใหญ่สามมิติ บอกทิศ
 function arrow(x, y, s, dir) {
   g.save(); g.translate(x, y); g.rotate({ up: 0, right: Math.PI / 2, down: Math.PI, left: -Math.PI / 2 }[dir]);
@@ -1149,6 +1163,13 @@ function drawHUD(r, X, W, H, clock) {
       // ย่อลงต่ำ มือกางยันไปใกล้พื้น
       pic('pawL', W * .06, H * 1.04, H * .36, .7);
       pic('pawR', W * .94, H * 1.04, H * .36, -.7);
+    } else if (FOE[r.cue]) {
+      // สั่งต่อย/เตะ: ใช้มือจริงหรือเท้าจริงยกขึ้นที่ริมจอ ไม่บังตัวละครกลางจอ
+      const m = Math.sin(clock * 9) * H * .025, kick = r.cue === 'kick';
+      pic('pawL', W * .09, H * 1.17, H * .3, .25);
+      g.save(); g.shadowColor = CUE[r.cue].col; g.shadowBlur = U * .06;
+      pic(kick ? 'pawKick' : 'pawR', W * (kick ? .93 : .91), H * (kick ? 1.08 : 1.05) - m, H * (kick ? .34 : .36), -.3);
+      g.restore();
     } else {
       pic('pawL', W * .09, H * (1.17 - Math.max(0, swing) * .09), H * .3, .25);
       pic('pawR', W * .91, H * (1.17 - Math.max(0, -swing) * .09), H * .3, -.25);
@@ -1188,7 +1209,6 @@ function drawHUD(r, X, W, H, clock) {
     const C = Math.max(U, Math.min(H * .6, W * 1.3));
     word(c, C * .13 * s);
     if (ARROW[r.cue]) { const dir = ARROW[r.cue], m = Math.sin(clock * 9) * U * .02; arrow(W / 2 + (dir === 'left' ? -m : dir === 'right' ? m : 0), yc + C * .27 + (dir === 'up' ? -m : dir === 'down' ? m : 0), C * .09, dir); }
-    else emoji(c.icon, W / 2, yc + C * .25, C * .1 * s);
     box(8, 8, W - 16, H - 16, 24, 'rgba(0,0,0,0)', c.col, 16);
     if (FOE[r.cue] && r.phase === 'run') fit(r.now ? (r.cue === 'punch' ? 'ต่อยเลย!' : 'เตะเลย!') : 'จับได้แล้ว!', W / 2, H * .7, U * (r.now ? .11 * s : .08), r.now ? '#ff6b6b' : '#8ce99a', W * .9);
   } else if (r.phase === 'run' && r.speed < .2 && !r.word) word(RUN_WORD, U * .11);
@@ -1202,8 +1222,8 @@ function drawHUD(r, X, W, H, clock) {
     pic(seg ? 'hero' : 'boss', W / 2, H * .82, Math.min(H * (seg ? .4 : .5), W * .85));
     text(seg ? seg.en : 'BOSS TIME!', W / 2, H * .18, U * .11, '#ffc53d', W * .92);
     text(seg ? seg.th : 'บอส ไทมฺ = เจอบอสแล้ว', W / 2, H * .18 + U * .09, U * .055, '#fff', W * .92);
-    if (seg) seg.types.filter(t => CUE[t]).slice(0, 2).forEach((t, i, all) => { const x = W * (all.length === 1 ? .5 : .14 + i * .72); if (ARROW[t]) arrow(x, H * .5, U * .08, ARROW[t]); else emoji(CUE[t].icon, x, H * .5, U * .14); });
-    if (seg && seg.types[0] === 'word') { arrow(W * .14, H * .5, U * .08, 'left'); arrow(W * .86, H * .5, U * .08, 'right'); }
+    if (seg) seg.types.filter(t => CUE[t]).slice(0, 2).forEach((t, i, all) => { const x = W * (all.length === 1 ? .5 : .14 + i * .72); if (ARROW[t]) arrow(x, H * .34, U * .07, ARROW[t]); else limb(t === 'kick' ? 'pawKick' : 'pawR', all.length === 1 ? x : W * (.27 + i * .46), H * .41, H * .15); });
+    if (seg && seg.types[0] === 'word') { arrow(W * .14, H * .34, U * .07, 'left'); arrow(W * .86, H * .34, U * .07, 'right'); }
     text(seg ? seg.sub : 'ต่อย และ เตะ ให้ชนะ', W / 2, H * .9, U * .065, '#fff', W * .92);
   }
   // ฉากจบอลังการ
@@ -1482,7 +1502,7 @@ const table = (list, cols) => list.length ? `<table><thead><tr><th>#</th>${cols.
 function renderDash() {
   const list = filtered(), best = bestPer(list), sum = k => list.reduce((a, r) => a + (+r[k] || 0), 0), avg = k => list.length ? Math.round(sum(k) / list.length) : 0;
   $('#stats').innerHTML = [['ผู้เล่นที่เล่นจบ', best.length], ['จำนวนรอบ', list.length], ['คะแนนเฉลี่ย', avg('score')], ['คะแนนสูงสุด', best[0]?.score || 0], ['ความแม่นเฉลี่ย', avg('accuracy') + '%'], ['ออกกำลังรวม (นาที)', Math.round(sum('seconds') / 60)]].map(s => `<div class="stat">${s[0]}<b>${esc(s[1])}</b></div>`).join('');
-  const acts = [['🏃 ก้าว', 'steps'], ['⬆️ กระโดด', 'jump'], ['⬇️ ย่อ', 'duck'], ['↔️ เอียง', 'lean'], ['👊 ต่อย', 'punch'], ['🦵 เตะ', 'kick']].map(a => [a[0], sum(a[1])]), max = Math.max(1, ...acts.map(a => a[1]));
+  const acts = [['🏃 ก้าว', 'steps'], ['⬆️ กระโดด', 'jump'], ['⬇️ ย่อ', 'duck'], ['↔️ เอียง', 'lean'], ['ต่อย', 'punch'], ['เตะ', 'kick']].map(a => [a[0], sum(a[1])]), max = Math.max(1, ...acts.map(a => a[1]));
   $('#bars').innerHTML = acts.map(a => `<div class="bar"><span>${a[0]}</span><div><i style="width:${a[1] / max * 100}%"></i></div><b>${a[1]}</b></div>`).join('');
   $('#tBest').innerHTML = table(best, [['ชื่อ', 'name'], ['คะแนนดีที่สุด', 'score'], ['ด่าน', 'level'], ['ความแม่น %', 'accuracy'], ['เล่น (รอบ)', 'plays']]);
   $('#tAll').innerHTML = table(list.slice(0, 500), COLS);
@@ -1510,7 +1530,7 @@ $('#modeRow').onclick = e => { const b = e.target.closest('[data-mode]'); if (b)
 setMode('solo');
 const saved = store.get('srr_me', {}); for (const k of ['n1', 'n2']) if (saved[k]) $('#' + k).value = saved[k];
 level = store.get('srr_level', 1);
-$('#moveList').innerHTML = [['🏃', RUN_WORD, 'ยกเข่าสลับ'], ['⬆️', CUE.jump, 'ข้ามพุ่มหนาม'], ['⬇️', CUE.duck, 'ลอดท่อนซุง'], ['↔️', { en: 'LEAN', read: 'ลีน', th: 'เอียงตัว' }, 'เลือกคำแปล และหลบบอส'], ['👊', CUE.punch, 'ต่อยใส่ศัตรู'], ['🦵', CUE.kick, 'ยกเท้าสูง']].map(([i, w, tip]) => `<div><b>${i}</b><span class="mitr">${w.en}</span><br>${w.read} = ${w.th}<br><small>${tip}</small></div>`).join('');
+$('#moveList').innerHTML = [['🏃', RUN_WORD, 'ยกเข่าสลับ'], ['⬆️', CUE.jump, 'ข้ามพุ่มหนาม'], ['⬇️', CUE.duck, 'ลอดท่อนซุง'], ['↔️', { en: 'LEAN', read: 'ลีน', th: 'เอียงตัว' }, 'เลือกคำแปล และหลบบอส'], [`<img src="${ART.pawR}" alt="มือ">`, CUE.punch, 'ต่อยใส่ศัตรู'], [`<img src="${ART.pawKick}" alt="เท้า">`, CUE.kick, 'ยกเท้าสูง']].map(([i, w, tip]) => `<div><b>${i}</b><span class="mitr">${w.en}</span><br>${w.read} = ${w.th}<br><small>${tip}</small></div>`).join('');
 $('#levels').onclick = e => { const b = e.target.closest('[data-lv]'); if (b && !b.disabled) { level = +b.dataset.lv; renderLevels(); } };
 // หน้าปกสเปช: เหรียญโปรยลงมา กดแล้วเพลงเริ่ม
 if (ART.splash) $('#splash').style.backgroundImage = `url(${ART.splash})`;
