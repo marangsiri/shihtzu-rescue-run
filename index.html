@@ -116,7 +116,7 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
 #splash .bg{animation:push 9s ease-in-out infinite alternate}
 @keyframes push{from{transform:scale(1)}to{transform:scale(1.16) translateY(-2%)}}
 #splash .srays{position:absolute;width:220vmax;height:220vmax;left:50%;top:38%;margin:-110vmax;background:repeating-conic-gradient(rgba(255,214,120,.16) 0 5deg,transparent 5deg 18deg);animation:spin 40s linear infinite;mix-blend-mode:screen;pointer-events:none}
-.pup{position:absolute!important;bottom:150px;width:min(22vw,230px);text-align:center;animation:hop .9s ease-in-out infinite;filter:drop-shadow(0 8px 14px #000)}
+.pup{position:absolute!important;bottom:clamp(20px,14vh,150px);width:min(22vw,230px,26vh);text-align:center;animation:hop .9s ease-in-out infinite;filter:drop-shadow(0 8px 14px #000)}
 .pup.left{left:2vw}.pup.right{right:2vw;animation-delay:.45s}
 .pup img{width:100%}
 @keyframes hop{50%{transform:translateY(-22px) rotate(-3deg)}}
