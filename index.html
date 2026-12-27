@@ -101,6 +101,8 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
 .link{background:none;border:0;box-shadow:none;font-size:13px;text-decoration:underline;color:#fff;padding:4px}
 .moves small{color:#6b5a3a}
 .moves b img{height:44px;vertical-align:middle}
+input.pin{-webkit-text-security:disc}
+.row.levels>*{min-width:44px;padding-left:0;padding-right:0}
 #winner{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;color:#fff;background:radial-gradient(circle,rgba(122,74,0,.55) 0,rgba(16,8,2,.92) 75%),var(--win,#1a0f02) center/cover;overflow:hidden;cursor:pointer}
 #winner.on{display:flex}
 #winner .rays{position:absolute;width:220vmax;height:220vmax;left:50%;top:50%;margin:-110vmax;background:repeating-conic-gradient(rgba(255,214,102,.22) 0 8deg,transparent 8deg 20deg);animation:spin 24s linear infinite}
@@ -175,7 +177,9 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
       <h2>ลงชื่อผู้เล่น</h2>
       <div class="row" id="modeRow"><button data-mode="solo">🏃 คนเดียว</button><button data-mode="duo">🏃🏃 2 คน จอเดียว</button></div>
       <label for="n1">ชื่อเล่น <span class="duoOnly">คนที่ 1 (ยืนซ้าย · เสียงผู้หญิง)</span></label><input id="n1" maxlength="20" autocomplete="off" placeholder="ตั้งชื่ออะไรก็ได้">
-      <div class="duoOnly"><label for="n2">ชื่อเล่นคนที่ 2 (ยืนขวา · เสียงผู้ชาย)</label><input id="n2" maxlength="20" autocomplete="off"></div>
+      <div class="pinOnly" hidden><label for="p1">รหัสลับ 4 ตัว <span class="duoOnly">คนที่ 1</span></label><input id="p1" class="pin" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="ครั้งแรกตั้งเอง ครั้งหน้าใช้รหัสเดิม"></div>
+      <div class="duoOnly"><label for="n2">ชื่อเล่นคนที่ 2 (ยืนขวา · เสียงผู้ชาย)</label><input id="n2" maxlength="20" autocomplete="off"><div class="pinOnly" hidden><label for="p2">รหัสลับ 4 ตัว คนที่ 2</label><input id="p2" class="pin" type="tel" inputmode="numeric" maxlength="4" autocomplete="off"></div></div>
+      <p class="pinOnly" id="loginMsg" hidden style="font-size:14px;margin-top:8px;font-weight:600"></p>
       <label>ด่าน (LEVEL) — ชนะแล้วปลดล็อกด่านถัดไป</label>
       <div class="row levels" id="levels"></div>
       <p id="levelInfo" style="font-size:14px;margin-top:8px"></p>
@@ -184,7 +188,7 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
     <div class="card">
       <h2>ท่าที่ต้องทำจริง</h2>
       <div class="moves" id="moveList"></div>
-      <div class="privacy">📷 กล้องใช้จับท่าในเครื่องนี้เท่านั้น <b>ภาพไม่ถูกบันทึกหรือส่งออกไปไหน</b> เก็บเฉพาะชื่อเล่นและคะแนน<br>⚠️ ยืนห่างกล้อง 2–3 เมตร ให้เห็นหัวถึงเข่า เคลียร์ของรอบตัว ถ้าเวียนหัวหรือเจ็บให้หยุดพัก</div>
+      <div class="privacy">📷 กล้องใช้จับท่าในเครื่องนี้เท่านั้น <b>ภาพไม่ถูกบันทึกหรือส่งออกไปไหน</b> เก็บเฉพาะชื่อเล่น คะแนน และรหัสลับ 4 ตัว (เข้ารหัสไว้ ไม่เก็บตัวเลขจริง)<br>⚠️ ยืนห่างกล้อง 2–3 เมตร ให้เห็นหัวถึงเข่า เคลียร์ของรอบตัว ถ้าเวียนหัวหรือเจ็บให้หยุดพัก</div>
       <p class="center" style="margin-top:14px"><button id="btnDash">📊 คะแนนของฉัน</button></p>
     </div>
   </div>
@@ -266,15 +270,41 @@ async function api(body) {
 async function flush() {
   if (!online()) return false;
   for (const rec of store.get('srr_queue', [])) {
-    try { await api({ action: 'score', rec }); } catch { return false; }
+    const { pin, ...r } = rec;
+    // รหัสผิดส่งซ้ำก็ไม่ผ่าน จึงตัดทิ้งจากคิว ไม่ให้ค้างขวางรายการอื่น
+    try { await api({ action: 'score', rec: r, pin }); } catch (e) { if (!['pin', 'bad', 'bad record'].includes(e.message)) return false; }
     store.set('srr_queue', store.get('srr_queue', []).filter(r => r.id !== rec.id));
   }
   return true;
 }
+// ผู้เล่นที่ใส่รหัสแล้วในรอบเปิดเว็บนี้ (ไม่เก็บรหัสถาวรในเครื่อง)
+const who2 = {};
+const pinKeys = () => mode === 'duo' ? [['n1', 'p1'], ['n2', 'p2']] : [['n1', 'p1']];
+const player = n => who2[$('#' + n).value.trim().toLowerCase()];
+async function signIn(n, p) {
+  const name = $('#' + n).value.trim(), pin = $('#' + p).value.trim(), key = name.toLowerCase();
+  if (!name || !/^\d{4}$/.test(pin)) return false;
+  if (who2[key]?.pin === pin) return true;
+  delete who2[key];
+  $('#loginMsg').textContent = 'กำลังตรวจรหัส…';
+  try {
+    const j = await api({ action: 'login', name, pin });
+    who2[key] = { pin, level: j.level };
+    $('#loginMsg').textContent = j.isNew ? `สมัครชื่อ ${name} แล้ว จำรหัส 4 ตัวนี้ไว้ใช้ครั้งหน้านะ` : `ยินดีต้อนรับกลับมา ${name} · ปลดล็อกถึงด่าน ${j.level} · คะแนนดีที่สุด ${j.best}`;
+  } catch (e) {
+    if (['pin', 'locked', 'bad', 'full'].includes(e.message)) { $('#loginMsg').textContent = e.message === 'pin' ? `ชื่อ ${name} มีคนใช้แล้ว หรือรหัสไม่ถูก ลองรหัสเดิมของคุณ หรือเปลี่ยนชื่อ` : e.message === 'locked' ? 'ใส่รหัสผิดหลายครั้ง รอ 10 นาที หรือให้ครูรีเซ็ตรหัส' : 'สมัครชื่อนี้ไม่ได้'; return false; }
+    // เน็ตล่ม: ให้เล่นได้ แล้วส่งคะแนนทีหลัง
+    who2[key] = { pin, level: store.get('srr_level', 1) };
+    $('#loginMsg').textContent = 'ต่อหลังบ้านไม่ได้ตอนนี้ เล่นได้ก่อน คะแนนจะส่งให้ภายหลัง';
+  }
+  level = openLevel(); renderLevels();
+  return true;
+}
+const openLevel = () => !online() ? store.get('srr_level', 1) : Math.max(1, ...pinKeys().map(([n]) => player(n)?.level || 1));
 function saveScore(rec) {
   if (DEBUG) return;
   store.set('srr_scores', [...store.get('srr_scores', []), rec].slice(-500));
-  if (online()) store.set('srr_queue', [...store.get('srr_queue', []), rec]);
+  if (online()) store.set('srr_queue', [...store.get('srr_queue', []), { ...rec, pin: who2[rec.name.trim().toLowerCase()]?.pin }]);
 }
 
 /* ---------- บอกหลังบ้านว่ากำลังใช้งานอยู่ (ให้แอดมินเห็น) ---------- */
@@ -1383,6 +1413,7 @@ function finish() {
   const duo = G.n === 2, lv = G.runners[0].lv, learned = G.runners[0].words.map((w, i) => ({ ...w, got: G.runners.map(r => r.words[i]?.ok) })), recs = G.runners.map(r => r.record(duo ? '2 คน' : 'คนเดียว'));
   stopGame(); recs.forEach(saveScore);
   if (!DEBUG) store.set('srr_level', Math.max(store.get('srr_level', 1), Math.min(5, lv + 1)));
+  for (const r of recs) { const me = who2[r.name.trim().toLowerCase()]; if (me) me.level = Math.max(me.level, Math.min(5, lv + 1)); }
   const best = Math.max(...recs.map(r => r.score));
   $('#resBody').innerHTML = recs.map(r => `<div class="card center"><h2>${duo && r.score === best ? '👑 ' : ''}${esc(r.name)} · LEVEL ${r.level}</h2><p class="stars">${[1, 2, 3].map(n => `<span class="${r.accuracy >= [0, 50, 70, 90][n] ? 'on' : ''}">★</span>`).join('')}</p><p class="mitr" style="font-size:44px;color:#e8590c">${r.score}</p>
     <p>เหรียญ ${r.coins} · คำศัพท์ถูก ${r.words} · เวลา ${r.seconds} วินาที · ตรงจังหวะ ${r.accuracy}%</p><p>🏃 ${r.steps} ก้าว · ⬆️ ${r.jump} · ⬇️ ${r.duck} · ↔️ ${r.lean} · 👊 ${r.punch} · 🦵 ${r.kick}</p></div>`).join('');
@@ -1421,7 +1452,7 @@ function closeWinner() { $('#winner').classList.remove('on'); hush(); }
 $('#winner').onclick = closeWinner;
 
 /* ---------- แชมป์หน้าแรก ---------- */
-const who = r => String(r.dev || '') + '|' + r.name;
+const who = r => String(r.name).trim().toLowerCase();
 function summarize(list) {
   const m = new Map();
   for (const r of list) {
@@ -1449,7 +1480,7 @@ async function loadBoard() {
   catch { $('#boardMsg').textContent = 'โหลดอันดับรวมไม่ได้ แสดงเฉพาะเครื่องนี้'; }
 }
 function renderLevels() {
-  const open = DEBUG ? 5 : store.get('srr_level', 1);
+  const open = DEBUG ? 5 : openLevel();
   level = Math.min(level, open);
   $('#levels').innerHTML = LEVELS.slice(1).map((L, i) => `<button data-lv="${i + 1}" class="${i + 1 === level ? 'sel' : ''}" ${i + 1 > open ? 'disabled' : ''}>${i + 1 > open ? '🔒' : i + 1}</button>`).join('');
   $('#levelInfo').textContent = `ด่าน ${level}: ${LEVELS[level].name} · พลังบอส ${LEVELS[level].hp}`;
@@ -1565,10 +1596,22 @@ $('#btnEnter').onclick = () => {
   startIntro(); clearTimeout(introFirst); $('#sayLine').innerHTML = `${esc(INTRO[1][0])}<small>${INTRO[1][1]}</small>`; say(INTRO[1][0]);
   enterTimer = setTimeout(enter, 3200);
 };
-$('#btnPlay').onclick = () => {
+document.querySelectorAll('.pinOnly').forEach(e => e.hidden = !online());
+for (const k of ['1', '2']) for (const id of ['n' + k, 'p' + k]) $('#' + id).addEventListener('change', async () => { if (online()) { await signIn('n' + k, 'p' + k); level = Math.min(level, openLevel()); renderLevels(); } });
+let signing = false;
+$('#btnPlay').onclick = async () => {
   const empty = ['n1', ...(mode === 'duo' ? ['n2'] : [])].find(k => !$('#' + k).value.trim());
   if (empty) { alert('ใส่ชื่อเล่นก่อนนะ'); $('#' + empty).focus(); return; }
   store.set('srr_me', Object.fromEntries(['n1', 'n2'].map(k => [k, $('#' + k).value])));
+  if (online()) {
+    if (signing) return;
+    if (mode === 'duo' && $('#n1').value.trim().toLowerCase() === $('#n2').value.trim().toLowerCase()) return alert('สองคนต้องใช้ชื่อไม่ซ้ำกัน');
+    const need = pinKeys().find(([, p]) => !/^\d{4}$/.test($('#' + p).value.trim()));
+    if (need) { alert('ใส่รหัสลับเป็นตัวเลข 4 ตัวก่อนนะ'); $('#' + need[1]).focus(); return; }
+    signing = true;
+    try { for (const [n, p] of pinKeys()) if (!await signIn(n, p)) return alert($('#loginMsg').textContent); }
+    finally { signing = false; }
+  }
   startGame();
 };
 $('#btnAgain').onclick = startGame;
