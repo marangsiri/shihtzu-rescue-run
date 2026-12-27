@@ -145,6 +145,9 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
 #winner .sc{font-size:min(5vw,3.5vh,30px);margin:0 0 8px}
 #winner button.go{font-size:min(5vw,3.5vh,24px);padding:6px 22px}
 .hug{object-position:center 22%}
+#btnGoHome{position:fixed;right:8px;top:6px;z-index:8;font-size:15px;padding:7px 14px}
+#btnGoHome[hidden]{display:none}
+#home,#result,#dash{padding-top:58px}
 </style>
 </head>
 <body>
@@ -217,13 +220,14 @@ button.go{background:linear-gradient(#ffd666,#ff9f1c)}
   <div class="card"><h2>ประวัติการเล่น</h2><div class="tablewrap" id="tAll"></div></div>
 </section>
 
+<button id="btnGoHome" class="noprint" hidden>🏠 หน้าโฮม</button>
 <button id="btnMute">🔊 เสียง</button>
-<div id="winner"><div class="rays"></div><img class="cup" data-art="trophy" alt="ถ้วยรางวัล"><h2 id="winTitle"></h2><div class="nm" id="winName"></div><p class="sc" id="winScore"></p><button class="go" id="btnWinOk">ดูคะแนน ▶</button></div>
+<div id="winner"><div class="rays"></div><img class="cup" data-art="trophy" alt="ถ้วยรางวัล"><h2 id="winTitle"></h2><div class="nm" id="winName"></div><p class="sc" id="winScore"></p><button id="btnWinHome">🏠 หน้าโฮม</button> <button class="go" id="btnWinOk">ดูคะแนน ▶</button></div>
 
 <div id="stage">
   <canvas id="gl"></canvas>
   <canvas id="cv"></canvas>
-  <div id="stageBtns"><button id="btnSkipCal" hidden>เริ่มเลย</button><button id="btnQuit">✖ ออก</button></div>
+  <div id="stageBtns"><button id="btnSkipCal" hidden>เริ่มเลย</button><button id="btnQuit">🏠 หน้าโฮม</button></div>
 </div>
 <video id="video" playsinline muted style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 <footer>ผลิตโดยคุณครูสิรินันทา สุนทรศิลป์</footer>
@@ -241,7 +245,7 @@ const IMG = {};
 for (const [k, v] of Object.entries(ART)) { IMG[k] = new Image(); IMG[k].src = v; }
 document.querySelectorAll('img[data-art]').forEach(i => i.src = ART[i.dataset.art] || '');
 if (ART.sky) document.body.style.backgroundImage = `linear-gradient(rgba(8,16,10,.35),rgba(8,16,10,.75)),url(${ART.sky})`;
-const show = id => { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
+const show = id => { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); document.querySelector('#btnGoHome').hidden = id === 'splash'; window.scrollTo(0, 0); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1551,6 +1555,12 @@ $('#btnAgain').onclick = startGame;
 $('#wordList').onclick = e => { const b = e.target.closest('[data-en]'); if (!b || muted) return; audio(); speechSynthesis.cancel(); utter(b.dataset.en, 0, 'en-US'); const u = new SpeechSynthesisUtterance(b.dataset.th); u.lang = 'th-TH'; speechSynthesis.speak(u); };
 $('#btnNext').onclick = () => { level = Math.min(5, level + 1); startGame(); };
 $('#btnHome').onclick = goHome;
+$('#btnGoHome').onclick = () => {
+  clearInterval(adminTimer); adminKey = '';
+  if (!$('#home').classList.contains('on')) return goHome();
+  introOn = false; show('splash');
+};
+$('#btnWinHome').onclick = e => { e.stopPropagation(); closeWinner(); goHome(); };
 $('#btnQuit').onclick = () => { stopGame(); goHome(); beat(); };
 $('#btnSkipCal').onclick = () => { if (G?.stage !== 'cal') return; if (G.det.map(d => d.base || d.finishCalibration()).every(Boolean)) G.stage = 'count'; else alert('ยังมองไม่เห็นช่วงไหล่ถึงสะโพก ถอยออกมาอีกนิด'); };
 function setMuted(m) { muted = m; store.set('srr_muted', m); $('#btnMute').textContent = m ? '🔇 ปิดเสียง' : '🔊 เสียง'; if (m) hush(); }
