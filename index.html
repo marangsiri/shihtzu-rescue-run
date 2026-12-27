@@ -326,8 +326,12 @@ const SFX = {
   power: () => { slide(200, 1200, .6, 'sawtooth', .09); [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, .25, 'square', .08, i * .07)); hiss(.7, 400, 9000, .2); },
   // ฝีเท้าฉับ ๆ บนทางหิน สลับซ้ายขวา
   step: () => { const k = (footSide ^= 1); slide(k ? 120 : 105, 45, .1, 'sine', .45); hiss(.07, k ? 3600 : 3000, 700, .42); hiss(.035, 8000, 4000, .18, .012, 'highpass'); },
-  // หายใจหอบ: เข้า (สูง เบากว่า) ออก (ต่ำ ดังกว่า) ยิ่งเหนื่อยยิ่งดัง
-  breath: (out, tired) => { const v = .1 + tired * .28; if (out) { hiss(.34, 1100, 520, v * 1.25, 0, 'bandpass', 1.6); hiss(.3, 2600, 1500, v * .35, 0, 'bandpass', 2.5); } else hiss(.26, 1300, 2300, v * .8, 0, 'bandpass', 2.2); },
+  // หายใจหอบ "แฮ่ก ๆ": ลมผ่านช่องปาก เข้าเสียงสูง ออกเสียงต่ำและดังกว่า
+  breath: (out, tired) => {
+    const v = 2.6 + tired * 1.6;
+    if (out) { hiss(.3, 950, 600, v, 0, 'bandpass', 3); hiss(.27, 1700, 1200, v * .7, 0, 'bandpass', 3); hiss(.3, 500, 300, v * .5, 0, 'lowpass'); }
+    else { hiss(.24, 1500, 2500, v * .8, 0, 'bandpass', 3); hiss(.2, 3200, 4200, v * .35, 0, 'bandpass', 2); }
+  },
   // เสียงออกแรง "ฮึบ / ย้า"
   grunt: big => {
     if (!ac || muted || ac.currentTime - lastGrunt < .35) return; lastGrunt = ac.currentTime;
@@ -398,8 +402,8 @@ function music(boss) {
     for (; next < ac.currentTime + .25; next += step, i++) {
       if (muted) continue;
       const bar = (i >> 3) % 4, beat = i % 8, root = song.roots[bar];
-      if (beat % 2 === 0 || (boss && beat === 7)) { drum('kick', next, .6); }
-      if (beat === 2 || beat === 6) drum('snare', next, .3);
+      if (beat % 2 === 0 || (boss && beat === 7)) { drum('kick', next, .42); }
+      if (beat === 2 || beat === 6) drum('snare', next, .22);
       drum('hat', next, beat % 2 ? .12 : .06); drum('hat', next + step / 2, .05);
       // กลองศึกรัวส่งท้ายทุกสองห้อง และฉาบเปิดรอบใหม่
       if (bar % 2 === 1 && beat > 3) { drum('tom', next, .3); drum('tom', next + step / 2, .2); }
@@ -463,7 +467,7 @@ function angle3(a, b, c) {
 }
 class Detector {
   constructor() {
-    this.base = null; this.samples = []; this.arm = [false, false]; this.prev = []; this.aimAt = []; this.leg = [false, false]; this.steps = []; this.stepSide = 0; this.bounce = { lo: null, hi: 0, up: true };
+    this.base = null; this.samples = []; this.arm = [false, false]; this.prev = []; this.leg = [false, false]; this.steps = []; this.stepSide = 0; this.bounce = { lo: null, hi: 0, up: true };
     this.state = { seen: false, jump: false, duck: false, lean: 0, running: false }; this.cool = {};
   }
   // lm = จุดบนภาพ (0..1), w = จุดสามมิติหน่วยเมตร, asp = กว้าง/สูง ของภาพ, t = วินาที
@@ -489,27 +493,22 @@ class Detector {
     if (!off || Math.abs(hp.x - sh.x) > .12 * b.T) this.offT = t; else if (t - (this.offT ?? t) > 3) { Object.assign(b, { x: sh.x, sy: sh.y, hy: hp.y, T }); this.offT = t; }
     // ภาพจากกล้องยังไม่กลับด้าน: ผู้เล่นเอียงขวา = x ลดลง
     const tilt = (hp.x - sh.x) / b.T, shift = (b.x - sh.x) / b.T;
-    const lean = tilt > .25 || shift > .55 ? 1 : tilt < -.25 || shift < -.55 ? -1 : 0;
+    const lean = tilt > .18 || shift > .35 ? 1 : tilt < -.18 || shift < -.35 ? -1 : 0;
     if (lean && lean !== s.lean) ev.push(lean > 0 ? 'right' : 'left');
     s.lean = lean;
     if (Math.abs(tilt) < .12 && !jump && !duck) b.x += (sh.x - b.x) * .015;
-    // ต่อย: แขนเหยียด หรือหมัดพุ่งออกเร็ว (ไม่ต้องรอเหยียดสุด) ระดับอกขึ้นไป
-    s.aim = 0;
-    if (w) [[11, 13, 15], [12, 14, 16]].forEach(([a, e, h], i) => {
-      if (!vis(lm, h)) { this.aimAt[i] = null; return; }
-      const level = w[h].y - w[a].y < .22;
-      const reach = dist3(w[a], w[h]), fwd = w[a].z - w[h].z, bend = angle3(w[a], w[e], w[h]);
-      const q = this.prev[i], gap = q ? t - q.t : 1;
-      const fast = gap > 0 && gap < .25 && Math.max(reach - q.reach, fwd - q.fwd) / gap > 1.3 && (reach > .36 || fwd > .22);
-      this.prev[i] = { reach, fwd, t };
-      const out = level && ((bend > 135 && reach > .34) || fwd > .27 || fast);
-      const dx = (p[h].x - sh.x) / b.T, side = dx > .08 ? -1 : dx < -.08 ? 1 : i ? 1 : -1;
-      if (level && ((bend > 145 && reach > .4) || fwd > .36)) { this.aimAt[i] ??= t; if (t - this.aimAt[i] >= .1) s.aim = side; } else this.aimAt[i] = null;
-      if (out && !this.arm[i] && t > (this.cool['p' + i] || 0)) {
-        ev.push('punch'); this.cool['p' + i] = t + .3;
-        s.punchSide = side;
-      }
-      if (out) this.arm[i] = true; else if ((bend < 120 && fwd < .2) || !level) this.arm[i] = false;
+    // ต่อย: แขนเหยียด หมัดพุ่งไปข้างหน้า หรือมือระดับอกขยับเร็ว อย่างใดอย่างหนึ่ง
+    [[11, 13, 15], [12, 14, 16]].forEach(([a, e, h], i) => {
+      if ((lm[h].visibility ?? 1) < .3) return;
+      const high = p[h].y < sh.y + .6 * b.T; // มือต้องอยู่สูงกว่าเอว แขนแกว่งตอนวิ่งจึงไม่นับ
+      const dx = (p[h].x - p[a].x) / b.T, dy = (p[h].y - p[a].y) / b.T, q = this.prev[i], gap = q ? t - q.t : 1;
+      const speed = gap > 0 && gap < .3 ? Math.hypot(dx - q.dx, dy - q.dy) / gap : 0;
+      let reach = 0, fwd = 0, bend = 0;
+      if (w) { reach = dist3(w[a], w[h]); fwd = w[a].z - w[h].z; bend = angle3(w[a], w[e], w[h]); }
+      this.prev[i] = { dx, dy, t };
+      const out = high && ((bend > 130 && reach > .3) || fwd > .22 || speed > 2.2 || Math.abs(dx) > .75);
+      if (out && !this.arm[i] && t > (this.cool['p' + i] || 0)) { ev.push('punch'); this.cool['p' + i] = t + .3; s.punchSide = dx > 0 ? -1 : 1; }
+      if (out) this.arm[i] = true; else if (!high || (speed < 1.2 && fwd < .18 && Math.abs(dx) < .6)) this.arm[i] = false;
     });
     // เตะ: เท้าข้างหนึ่งลอยสูงกว่าอีกข้าง
     [[23, 25, 27, 28, 26], [24, 26, 28, 27, 25]].forEach(([hip, knee, ank, oAnk, oKnee], i) => {
@@ -517,9 +516,9 @@ class Detector {
       if (vis(p, ank) && vis(p, oAnk)) {
         const lift = (p[oAnk].y - p[ank].y) / b.T;
         const straight = w ? angle3(w[hip], w[knee], w[ank]) > 140 : true;
-        out = lift > .62 || (lift > .34 && straight); rest = lift < .2;
+        out = lift > .5 || (lift > .28 && straight); rest = lift < .18;
       } else if (vis(p, knee) && vis(p, oKnee)) {
-        const lift = (p[oKnee].y - p[knee].y) / b.T; out = lift > (s.running ? .8 : .62); rest = lift < .25;
+        const lift = (p[oKnee].y - p[knee].y) / b.T; out = lift > (s.running ? .75 : .5); rest = lift < .25;
       }
       if (out && !this.leg[i] && !s.jump && t > (this.cool['k' + i] || 0)) { ev.push('kick'); this.cool['k' + i] = t + .4; }
       if (out) this.leg[i] = true; else if (rest) this.leg[i] = false;
@@ -565,6 +564,7 @@ const CUE = {
   kick: { en: 'KICK', read: 'คิค', th: 'เตะ', icon: '🦵', col: '#40c057' }
 };
 const FOE = { punch: 1, kick: 1 }, HIT_AT = 1.5;
+const HOLD = .3; // เอียงค้างกี่วินาทีจึงนับว่าเลือก
 const JUMP = .85, LAND = .35; // วินาทีที่ลอยตัว และที่เข่ายุบตอนลงพื้น
 const RUN_WORD = { en: 'RUN', read: 'รัน', th: 'วิ่ง' };
 // คำศัพท์ CEFR B1–B2 : อังกฤษ|คำอ่าน|ไทย  (ด่าน 1–2 = B1, ด่าน 3 = B1–B2, ด่าน 4–5 = B2)
@@ -576,7 +576,7 @@ const WORDS = [
   'resilient|รีซิลเลียนทฺ|ฟื้นตัวได้เร็ว,overcome|โอเวอะคัม|เอาชนะอุปสรรค,accomplish|อะคอมพลิช|บรรลุผลสำเร็จ,inevitable|อินเอฟวิทะเบิล|หลีกเลี่ยงไม่ได้,controversial|คอนทระเวอร์เชิล|เป็นที่ถกเถียง,demonstrate|เดมเมินสเตรท|สาธิตให้เห็น,enthusiastic|อินธูซิแอสทิค|กระตือรือร้น,deteriorate|ดิเทียเรียเรท|เสื่อมลง,significant|ซิกนิฟิเคินทฺ|สำคัญมาก,anticipate|แอนทิสซิเพท|คาดการณ์,perseverance|เพอร์เซอะเวียเรินซฺ|ความอดทนพากเพียร,reliable|ริไลอะเบิล|เชื่อถือได้,abandon|อะแบนเดิน|ละทิ้ง,gratitude|แกรททิทิวดฺ|ความกตัญญู'
 ].map(l => l.split(',').map(w => { const [en, read, th] = w.split('|'); return { en, read, th }; }));
 const SEGMENTS = [
-  ['Word Run', 'วิ่งชนคำศัพท์', 'ต่อยคำแปลที่ถูก', ['word'], 5],
+  ['Word Run', 'วิ่งชนคำศัพท์', 'เอียงตัวเลือกคำแปลที่ถูก', ['word'], 5],
   ['Jump and Duck', 'กระโดด – ย่อ', 'ข้ามหนาม ลอดท่อนซุง', ['jump', 'duck'], 4],
   ['Power Punch', 'หมัดพลัง', 'ต่อยปีศาจให้กระเด็น', ['punch'], 2.2],
   ['Dragon Kick', 'ลูกเตะมังกร', 'ยกเท้าเตะ', ['kick'], 2.6],
@@ -624,7 +624,7 @@ class Runner {
   constructor(name, idx, lv, seed) {
     const L = LEVELS[lv];
     Object.assign(this, { name, idx, lv, L, len: L.len, pos: 0, phase: 'run', score: 0, combo: 0, okN: 0, allN: 0, time: 0, coast: 0, speed: 0, fx: [], msg: '', msgT: 0,
-      jumpT: 0, landT: 0, duckT: 0, lean: 0, punchT: 0, kickT: 0, hitT: 0, shake: 0, cardT: 0, seg: null, mark: 0, fight: 0, cue: null, running: false, held: {}, coins: 0, power: 1, hurt: 0, smash: null, tired: 0, breathT: 1, breathOut: false, stepAt: 0,
+      jumpT: 0, landT: 0, got: '', gotT: 0, duckT: 0, lean: 0, punchT: 0, kickT: 0, hitT: 0, shake: 0, cardT: 0, seg: null, mark: 0, fight: 0, cue: null, running: false, held: {}, coins: 0, power: 1, hurt: 0, smash: null, tired: 0, breathT: .3, breathOut: false, stepAt: 0,
       word: null, words: [], count: { jump: 0, duck: 0, left: 0, right: 0, punch: 0, kick: 0, step: 0 } });
     this.course = makeCourse(L.len, seed, L.gapK, lv); this.hpMax = L.hp; this.hp = L.hp; this.attack = null; this.nextAttack = 4; this.winT = 0;
   }
@@ -646,6 +646,7 @@ class Runner {
   // ชนป้ายคำแปล: บอกผล พร้อมพูดคำแปลภาษาไทย
   hitWord(o) {
     o.done = true; o.ok = o.pick === o.side; this.word = null; this.smash = { o, t: .9 };
+    if (o.pick) this.impact(false, true);
     const w = o.word;
     this.words.push({ en: w.en, read: w.read, th: w.th, ok: o.ok });
     if (o.ok) {
@@ -668,32 +669,29 @@ class Runner {
       const boss = this.phase === 'boss';
       if ((this.phase !== 'run' && !boss) || this.cardT > 0) break;
       this.count[a]++;
+      if (a !== 'step') { this.got = CUE[a].th; this.gotT = .8; }
       if (a === 'step') { SFX.step(); this.stepAt = this.time; this.tired = Math.min(1, this.tired + .012); continue; }
       if (a === 'punch' || a === 'kick' || a === 'jump') { this.tired = Math.min(1, this.tired + .05); SFX.grunt(a !== 'punch'); }
       if (a === 'jump') { this.jumpT = JUMP; SFX.jump(); }
-      if (a === 'duck') { this.duckT = .5; SFX.duck(); }
+      if (a === 'duck') { this.duckT = .8; SFX.duck(); }
       if (a === 'punch') { this.punchT = .3; SFX.swing(); }
       if (a === 'kick') { this.kickT = .45; SFX.swing(); }
       if (a === 'left' || a === 'right') SFX.dodge();
-      if (a === 'punch' && !boss && this.word) continue;
       if (boss && (a === 'punch' || a === 'kick')) {
         const dmg = (a === 'kick' ? 2 : 1) * (1 + (this.power - 1) * .5) * (this.fight > 45 ? 2 : 1);
         this.hp = Math.max(0, this.hp - dmg); this.score += Math.round(dmg * 15); this.hitT = .35; this.impact(true);
         if (!this.hp) this.win();
       }
       // สิ่งกีดขวาง: ทำท่าถูกในช่วงที่ใกล้ถึง
-      if (!boss) for (const o of this.course) if (!o.done && o.type === a && o.at - this.pos < (FOE[a] ? HIT_AT : 2.2) && o.at - this.pos > -.35) { o.done = true; o.ok = true; this.success(100); break; }
+      if (!boss) for (const o of this.course) if (!o.done && !o.queued && o.type === a && o.at - this.pos < (FOE[a] ? 3.2 : 2.2) && o.at - this.pos > -.35) { if (FOE[a] && o.at - this.pos > HIT_AT) o.queued = true; else { o.done = true; o.ok = true; this.success(100); } break; }
       if (this.attack && this.attack.type === a) this.attack.ok = true;
     }
-    // ต่อยป้ายคำแปล: หมัดอยู่ฝั่งไหน เลือกข้อนั้น (รอให้อ่านก่อนครู่หนึ่ง)
-    const gateWord = this.phase === 'run' && this.cardT <= 0 && this.word;
-    if (gateWord && st.aim && gateWord.shown > .7) { gateWord.pick = st.aim; this.punchT = .3; this.impact(false, true); this.hitWord(gateWord); }
     this.lean = st.lean || 0; if (st.duck) this.duckT = Math.max(this.duckT, .15);
     this.running = st.running; this.held = st;
   }
   tick(dt) {
     if (this.jumpT > 0 && this.jumpT <= dt) { this.shake = .35; this.landT = LAND; SFX.land(); this.burst(.3, .92, '#d9c49a', 8); this.burst(.7, .92, '#d9c49a', 8); }
-    for (const k of ['jumpT', 'landT', 'duckT', 'punchT', 'kickT', 'hitT', 'shake', 'msgT', 'hurt']) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['gotT', 'jumpT', 'landT', 'duckT', 'punchT', 'kickT', 'hitT', 'shake', 'msgT', 'hurt']) this[k] = Math.max(0, this[k] - dt);
     this.fx = this.fx.filter(f => (f.life -= dt) > 0); for (const f of this.fx) { f.x += f.vx * dt; f.y += f.vy * dt; if (!f.ring && !f.txt) f.vy += dt; }
     if (this.phase === 'done') return;
     if (this.phase === 'win') { this.winT += dt; if (this.winT > 9) this.phase = 'done'; return; }
@@ -701,7 +699,7 @@ class Runner {
     this.time += dt;
     // เสียงหายใจและฝีเท้าของเรา
     this.tired = Math.max(0, this.tired - dt * (this.running ? .005 : .06));
-    if ((this.running || this.tired > .2) && (this.breathT -= dt) <= 0) { this.breathOut = !this.breathOut; SFX.breath(this.breathOut, this.tired); this.breathT = .85 - this.tired * .45; }
+    if ((this.running || this.tired > .2) && (this.breathT -= dt) <= 0) { this.breathOut = !this.breathOut; SFX.breath(this.breathOut, this.tired); this.breathT = .62 - this.tired * .25; }
     if (this.running && this.phase === 'run' && this.time - this.stepAt > .6) { SFX.step(); this.stepAt = this.time - .28; }
     if (this.smash && (this.smash.t -= dt) <= 0) this.smash = null;
     if (this.phase === 'boss') return this.tickBoss(dt);
@@ -728,14 +726,20 @@ class Runner {
     for (const o of this.course) {
       const d = o.at - this.pos;
       // ท่าถูกแล้ว ให้ตัวเรากระโดด/ก้มจังหวะที่ของมาถึงจริง
-      if (o.ok && !o.passed && d < .3) { o.passed = true; if (o.type === 'jump' && this.jumpT <= 0) this.jumpT = JUMP; if (o.type === 'duck') this.duckT = .55; }
+      if (o.ok && !o.passed && d < .3) { o.passed = true; if (o.type === 'jump' && this.jumpT <= 0) this.jumpT = JUMP; if (o.type === 'duck') this.duckT = .8; }
       if (o.done) continue;
+      if (o.queued && d < HIT_AT) { o.done = true; o.ok = true; this.success(100); continue; }
       if (o.type === 'word') {
         if (d < 4.5 && !this.word && !this.cue) { this.word = o; o.shown = (o.shown || 0) + dt; if (!o.said) { o.said = true; say(o.word.en, this.idx); } }
+        if (this.word === o && o.shown > .7) {
+          const side = Math.sign(this.held.lean || 0);
+          o.hold = side && side === o.pick ? o.hold + dt : 0; o.pick = side;
+          if (side && o.hold >= HOLD) { this.hitWord(o); continue; }
+        }
         if (d < .15) this.hitWord(o);
         continue;
       }
-      if (d < (FOE[o.type] ? 3 : 2.2) && !this.cue && !this.word) { this.cue = o.type; this.now = !FOE[o.type] || d < HIT_AT; if (!o.said) { o.said = true; say(CUE[o.type].en + '!', this.idx); } }
+      if (d < (FOE[o.type] ? 3 : 2.2) && !this.cue && !this.word) { this.cue = o.type; this.now = !o.queued; if (!o.said) { o.said = true; say(CUE[o.type].en + '!', this.idx); } }
       // ท่าค้าง (ย่อ/เอียง) นับได้ถ้ายังค้างอยู่ตอนสิ่งกีดขวางมาถึง
       const h = this.held;
       if (d < .5 && ((o.type === 'duck' && h.duck) || (o.type === 'left' && h.lean < 0) || (o.type === 'right' && h.lean > 0))) { o.done = true; o.ok = true; this.success(100); }
@@ -990,7 +994,7 @@ function render3D(w, x, width, height, clock) {
   const shake = r.shake > 0 ? (Math.random() - .5) * r.shake * .35 : 0;
   cam.position.x += shake; cam.position.z = 0;
   // กระโดด = เงยแล้วก้มมองพื้นตอนลง, ย่อ = ก้มหน้าลงเกือบติดพื้น
-    cam.rotation.set(-.04 + (air ? -Math.sin(air * Math.PI * 2) * -.07 - (air > .5 ? Math.sin((air - .5) * 2 * Math.PI) * .12 : 0) : 0) - (r.landT > 0 ? Math.sin(r.landT / LAND * Math.PI) * .07 : 0) - (r.duckT > 0 ? .06 : 0), 0, -r.lean * .06 + (running ? Math.sin(dist * .52) * .024 : 0));
+    cam.rotation.set(-.04 + (air ? -Math.sin(air * Math.PI * 2) * -.07 - (air > .5 ? Math.sin((air - .5) * 2 * Math.PI) * .12 : 0) : 0) - (r.landT > 0 ? Math.sin(r.landT / LAND * Math.PI) * .07 : 0) - (w.crouch = (w.crouch || 0) + ((r.duckT > 0 ? 1 : 0) - (w.crouch || 0)) * .25) * .17, 0, -r.lean * .06 + (running ? Math.sin(dist * .52) * .024 : 0));
   cam.aspect = width / height; w.rush = (w.rush || 0) + ((running ? 1 : 0) - (w.rush || 0)) * .06;
   cam.fov = (cam.aspect < 1 ? 82 : 64) + w.rush * 7; cam.updateProjectionMatrix();
   coverSky(w.scene.background, cam.aspect);
@@ -1081,27 +1085,28 @@ function fit(str, x, y, size, color, maxW) {
   const wd = g.measureText(str).width + size * .2;
   text(str, x, y, wd > maxW ? size * maxW / wd : size, color);
 }
-// คำอังกฤษด้านบน ป้ายคำแปลสองข้างให้ต่อย
+// คำอังกฤษด้านบน ป้ายคำแปลเล็ก ๆ สองข้าง เอียงตัวเพื่อเลือก
 function wordGate(r, W, H, U, clock) {
-  const o = r.word, near = 1 - Math.min(1, Math.max(0, o.at - r.pos) / 4.5);
-  const top = H * .2, th = U * .25;
-  box(W * .08, top, W * .84, th, 22, 'rgba(30,18,6,.88)', '#ffd666', 5);
-  fit(o.word.en.toUpperCase(), W / 2, top + th * .38, U * .1, '#fff', W * .76);
-  fit(o.word.read, W / 2, top + th * .78, U * .042, '#ffe066', W * .76);
+  const o = r.word, top = H * .18, th = U * .17;
+  box(W * .2, top, W * .6, th, 18, 'rgba(30,18,6,.8)', '#ffd666', 4);
+  fit(o.word.en.toUpperCase(), W / 2, top + th * .38, U * .072, '#fff', W * .54);
+  fit(o.word.read, W / 2, top + th * .78, U * .032, '#ffe066', W * .54);
   const ready = o.shown > .7;
   [-1, 1].forEach(side => {
-    const bw = W * .45, bh = U * (.24 + near * .06);
-    const cx = W / 2 + side * W * .255, cy = H * .53 + Math.sin(clock * 5 + side) * 4;
-    box(cx - bw / 2, cy - bh / 2, bw, bh, 22, 'rgba(92,58,20,.94)', ready ? '#fff' : '#ffd666', ready ? 7 : 4);
-    fit(side === o.side ? o.word.th : o.other.th, cx, cy - bh * .08, U * .065, '#fff', bw * .86);
-    fit(side < 0 ? 'ต่อยซ้าย' : 'ต่อยขวา', cx, cy + bh * .3, U * .033, '#ffe066', bw * .86);
+    const on = o.pick === side, bw = W * .34, bh = U * .14;
+    const cx = W / 2 + side * W * .31, cy = H * .5 + Math.sin(clock * 5 + side) * 3;
+    box(cx - bw / 2, cy - bh / 2, bw, bh, 16, 'rgba(92,58,20,.88)', on ? '#8ce99a' : '#ffd666', on ? 7 : 3);
+    // แถบเต็มช้า ๆ ตอนเอียงค้าง เต็มแล้วเลือกข้อนั้น
+    if (on && o.hold > 0) box(cx - bw / 2 + 6, cy + bh / 2 - 12, (bw - 12) * Math.min(1, o.hold / HOLD), 7, 4, '#8ce99a', '', 0);
+    fit(side === o.side ? o.word.th : o.other.th, cx, cy - bh * .1, U * .046, '#fff', bw * .88);
+    fit(side < 0 ? '◀ เอียงซ้าย' : 'เอียงขวา ▶', cx, cy + bh * .24, U * .027, '#ffe066', bw * .88);
   });
-  fit(ready ? 'ต่อยคำแปลที่ถูก!' : 'อ่านก่อนนะ…', W / 2, H * .72, U * .048, '#fff', W * .9);
+  fit(ready ? 'เอียงตัวไปทางคำแปลที่ถูก' : 'อ่านก่อนนะ…', W / 2, H * .66, U * .036, '#fff', W * .9);
 }
 // ป้ายที่ถูกต่อยแตกกระจาย
 function smashFx(r, W, H, U) {
   const { o, t } = r.smash, k = 1 - t / .9, side = o.pick || o.side;
-  const cx = W / 2 + side * W * .255, cy = H * .53, col = o.ok ? 'rgba(60,190,90,' : 'rgba(220,60,60,';
+  const cx = W / 2 + side * W * .31, cy = H * .5, col = o.ok ? 'rgba(60,190,90,' : 'rgba(220,60,60,';
   if (!o.pick) return;
   g.save(); g.globalAlpha = Math.min(1, t / .3);
   for (let i = 0; i < 8; i++) {
@@ -1117,12 +1122,6 @@ function hurtFx(r, W, H, U) {
   const a = Math.min(1, r.hurt / .5);
   g.save(); g.globalAlpha = a;
   const q = g.createRadialGradient(W / 2, H / 2, U * .2, W / 2, H / 2, Math.hypot(W, H) / 2); q.addColorStop(0, 'rgba(200,0,0,0)'); q.addColorStop(1, 'rgba(200,0,0,.8)'); g.fillStyle = q; g.fillRect(0, 0, W, H);
-  g.lineCap = 'round';
-  const grow = Math.min(1, (.7 - r.hurt) / .12);
-  for (let i = -1; i <= 1; i++) for (const [col, lw] of [['#5a0000', .035], ['#fff', .012]]) {
-    const x = W / 2 + i * U * .16, y = H * .24;
-    g.strokeStyle = col; g.lineWidth = U * lw; g.beginPath(); g.moveTo(x + U * .16, y); g.quadraticCurveTo(x + U * .05, y + H * .2 * grow, x - U * .18, y + H * .4 * grow); g.stroke();
-  }
   g.restore();
 }
 
@@ -1153,15 +1152,6 @@ function drawHUD(r, X, W, H, clock) {
     if (r.punchT > .15 || r.kickT > .2) flare(W * .5, H * .45, U * .14, 'rgba(255,190,80,.8)');
   }
   if (r.L.tint) { g.fillStyle = r.L.tint; g.fillRect(0, 0, W, H); }
-  // เส้นความเร็วข้างจอตอนวิ่ง
-  if (r.phase === 'run' && r.speed > .5 && r.cardT <= 0) {
-    g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 3;
-    for (let i = 0; i < 14; i++) { const a = i * 2.4, k = (clock * 1.8 + i * .173) % 1, R = Math.hypot(W, H) / 2, c = Math.cos(a), sn = Math.sin(a) * .6; g.beginPath(); g.moveTo(W / 2 + c * R * (.6 + k * .4), H * .46 + sn * R * (.6 + k * .4)); g.lineTo(W / 2 + c * R * (.72 + k * .45), H * .46 + sn * R * (.72 + k * .45)); g.stroke(); }
-  }
-  if (r.jumpT > 0 && r.jumpT < JUMP * .5) {
-    g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 4;
-    for (let i = 0; i < 16; i++) { const x = (i * .618 % 1) * W, y = H * (1 - (clock * 2.6 + i * .137) % 1); g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - H * .09); g.stroke(); }
-  }
   for (const f of r.fx) {
     if (f.ring) { const k = 1 - f.life / f.max; g.beginPath(); g.arc(f.x * W, f.y * H, U * (.05 + k * .35), 0, 7); g.lineWidth = U * .03 * (1 - k) + 1; g.strokeStyle = '#fff3bf'; g.stroke(); }
     else if (f.txt) text(f.txt, f.x * W, f.y * H, U * .11, '#ff922b');
@@ -1196,29 +1186,24 @@ function drawHUD(r, X, W, H, clock) {
     if (ARROW[r.cue]) { const dir = ARROW[r.cue], m = Math.sin(clock * 9) * U * .02; arrow(W / 2 + (dir === 'left' ? -m : dir === 'right' ? m : 0), yc + C * .27 + (dir === 'up' ? -m : dir === 'down' ? m : 0), C * .09, dir); }
     else emoji(c.icon, W / 2, yc + C * .25, C * .1 * s);
     box(8, 8, W - 16, H - 16, 24, 'rgba(0,0,0,0)', c.col, 16);
-    if (FOE[r.cue] && r.phase === 'run') fit(r.now ? (r.cue === 'punch' ? 'ต่อยเลย!' : 'เตะเลย!') : 'มันกำลังวิ่งมา รอก่อน…', W / 2, H * .7, U * (r.now ? .11 * s : .05), r.now ? '#ff6b6b' : '#fff', W * .9);
+    if (FOE[r.cue] && r.phase === 'run') fit(r.now ? (r.cue === 'punch' ? 'ต่อยเลย!' : 'เตะเลย!') : 'จับได้แล้ว!', W / 2, H * .7, U * (r.now ? .11 * s : .08), r.now ? '#ff6b6b' : '#8ce99a', W * .9);
   } else if (r.phase === 'run' && r.speed < .2 && !r.word) word(RUN_WORD, U * .11);
   else if (r.phase === 'boss') { text('PUNCH! KICK!', W / 2, yc, U * .085, '#fff', W * .9); text('พันชฺ = ต่อย   คิค = เตะ', W / 2, yc + U * .065, U * .04, '#ffe066', W * .9); }
+  if (r.gotT > 0) fit('จับท่าได้: ' + r.got, W / 2, H * .8, U * .045, '#8ce99a', W * .7);
   if (r.msgT > 0) text(r.msg, W / 2, H * .64, U * .065, r.msgC, W * .9);
   // การ์ดเปิดช่วง และการ์ดบอส
   if (r.cardT > 0) {
-    g.fillStyle = 'rgba(10,6,16,.82)'; g.fillRect(0, 0, W, H); rays(W, H, clock);
+    g.fillStyle = 'rgba(10,6,16,.82)'; g.fillRect(0, 0, W, H);
     const seg = r.phase === 'boss' ? null : r.seg;
     pic(seg ? 'hero' : 'boss', W / 2, H * .82, Math.min(H * (seg ? .4 : .5), W * .85));
     text(seg ? seg.en : 'BOSS TIME!', W / 2, H * .18, U * .11, '#ffc53d', W * .92);
     text(seg ? seg.th : 'บอส ไทมฺ = เจอบอสแล้ว', W / 2, H * .18 + U * .09, U * .055, '#fff', W * .92);
     if (seg) seg.types.filter(t => CUE[t]).slice(0, 2).forEach((t, i, all) => { const x = W * (all.length === 1 ? .5 : .14 + i * .72); if (ARROW[t]) arrow(x, H * .5, U * .08, ARROW[t]); else emoji(CUE[t].icon, x, H * .5, U * .14); });
-    if (seg && seg.types[0] === 'word') { emoji(CUE.punch.icon, W * .14, H * .5, U * .14); emoji(CUE.punch.icon, W * .86, H * .5, U * .14); }
+    if (seg && seg.types[0] === 'word') { arrow(W * .14, H * .5, U * .08, 'left'); arrow(W * .86, H * .5, U * .08, 'right'); }
     text(seg ? seg.sub : 'ต่อย และ เตะ ให้ชนะ', W / 2, H * .9, U * .065, '#fff', W * .92);
   }
   // ฉากจบอลังการ
   if ((r.phase === 'win' || r.phase === 'done') && r.winT > 2.8) finale(W, H, U, r.winT - 2.8, clock);
-  g.restore();
-}
-function rays(W, H, clock) {
-  g.save(); g.translate(W / 2, H / 2); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 3;
-  const R = Math.hypot(W, H) / 2;
-  for (let i = 0; i < 36; i++) { const a = i / 36 * 7 + clock * .15, k = .62 + ((i * 17) % 10) / 40; g.beginPath(); g.moveTo(Math.cos(a) * R * k, Math.sin(a) * R * k); g.lineTo(Math.cos(a) * R, Math.sin(a) * R); g.stroke(); }
   g.restore();
 }
 
@@ -1361,7 +1346,7 @@ function loop(now) {
   if (G.runners.some(r => r.phase !== 'done' && !(r.phase === 'win' && r.winT > 2.8))) drawCamera(G.n === 1 ? 12 : W / 2 - camW / 2, H - camW * (video.videoHeight / video.videoWidth || .75) - H * .045, camW);
   if (stream) G.det.forEach((d, i) => { if (!d.state.seen) text('มองไม่เห็นตัว ถอยมาให้เห็นหน่อย', rw * (i + .5), H * .58, U * .04, '#ffc9c9', rw * .9); });
   if (G.stage === 'count') {
-    g.fillStyle = 'rgba(10,6,16,.78)'; g.fillRect(0, 0, W, H); rays(W, H, G.t);
+    g.fillStyle = 'rgba(10,6,16,.78)'; g.fillRect(0, 0, W, H);
     pic('hero', W / 2, H * .86, Math.min(H * .5, W * .8));
     text('ไปช่วยแฮปปี้กับเล็ก!', W / 2, H * .16, U * .09, '#ffc53d', W * .94);
     text(G.count > 1 ? String(Math.ceil(G.count - 1)) : 'ไป!', W / 2, H * .3, U * .14, '#fff');
@@ -1521,7 +1506,7 @@ $('#modeRow').onclick = e => { const b = e.target.closest('[data-mode]'); if (b)
 setMode('solo');
 const saved = store.get('srr_me', {}); for (const k of ['n1', 'n2']) if (saved[k]) $('#' + k).value = saved[k];
 level = store.get('srr_level', 1);
-$('#moveList').innerHTML = [['🏃', RUN_WORD, 'ยกเข่าสลับ'], ['⬆️', CUE.jump, 'ข้ามพุ่มหนาม'], ['⬇️', CUE.duck, 'ลอดท่อนซุง'], ['↔️', { en: 'LEAN', read: 'ลีน', th: 'เอียงตัว' }, 'หลบตอนบอสปาของ'], ['👊', CUE.punch, 'ต่อยศัตรู และเลือกคำแปล'], ['🦵', CUE.kick, 'ยกเท้าสูง']].map(([i, w, tip]) => `<div><b>${i}</b><span class="mitr">${w.en}</span><br>${w.read} = ${w.th}<br><small>${tip}</small></div>`).join('');
+$('#moveList').innerHTML = [['🏃', RUN_WORD, 'ยกเข่าสลับ'], ['⬆️', CUE.jump, 'ข้ามพุ่มหนาม'], ['⬇️', CUE.duck, 'ลอดท่อนซุง'], ['↔️', { en: 'LEAN', read: 'ลีน', th: 'เอียงตัว' }, 'เลือกคำแปล และหลบบอส'], ['👊', CUE.punch, 'ต่อยใส่ศัตรู'], ['🦵', CUE.kick, 'ยกเท้าสูง']].map(([i, w, tip]) => `<div><b>${i}</b><span class="mitr">${w.en}</span><br>${w.read} = ${w.th}<br><small>${tip}</small></div>`).join('');
 $('#levels').onclick = e => { const b = e.target.closest('[data-lv]'); if (b && !b.disabled) { level = +b.dataset.lv; renderLevels(); } };
 // หน้าปกสเปช: เหรียญโปรยลงมา กดแล้วเพลงเริ่ม
 if (ART.splash) $('#splash').style.backgroundImage = `url(${ART.splash})`;
@@ -1587,7 +1572,7 @@ addEventListener('online', flush);
 
 /* โหมดทดสอบด้วยแป้นพิมพ์ เปิดด้วย ?debug=1 เท่านั้น (คะแนนไม่ถูกบันทึก) */
 if (DEBUG) {
-  const held = { seen: true, jump: false, duck: false, lean: 0, running: false, punchSide: 1, aim: 0 };
+  const held = { seen: true, jump: false, duck: false, lean: 0, running: false, punchSide: 1 };
   const key = (e, down) => {
     if (!G) return;
     const k = e.code, ev = [];
@@ -1598,7 +1583,6 @@ if (DEBUG) {
     if (k === 'ArrowRight') { held.lean = down ? 1 : 0; if (down) ev.push('right'); }
     if (down && (k === 'KeyZ' || k === 'KeyA' || k === 'KeyD')) { held.punchSide = k === 'KeyA' ? -1 : 1; ev.push('punch'); }
     if (down && k === 'KeyX') ev.push('kick');
-    if (k === 'KeyA' || k === 'KeyD') held.aim = down ? (k === 'KeyA' ? -1 : 1) : 0;
     if (G.stage === 'play') G.runners.forEach(r => r.act(ev, held));
   };
   addEventListener('keydown', e => !e.repeat && key(e, true)); addEventListener('keyup', e => key(e, false));
